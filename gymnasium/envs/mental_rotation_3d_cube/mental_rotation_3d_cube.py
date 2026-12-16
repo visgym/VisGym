@@ -438,79 +438,29 @@ class MentalRotation3DCubeEnv(gym.Env, gym.VLMEnvMixin):
             return padding_actions + solution_actions + ["('stop', 'stop')"]
             
         elif base_strategy == "by-axis":
-            # For by-axis: add 4 padding steps before each axis rotation
-            total_rotation_matrix = np.linalg.inv(self.current_rot)
-            
-            M_total_4x4 = np.eye(4)
-            M_total_4x4[:3, :3] = total_rotation_matrix
-            
-            yaw, pitch, roll = euler_from_matrix(M_total_4x4, axes='szyx')
-            
-            actions = []
-            
-            # Yaw axis with padding
-            if not np.isclose(yaw, 0):
-                # Add 4 padding steps
-                actions.extend([str(('rotate', [90.0, 0.0, 0.0]))] * 4)
-                # Add actual rotation
-                yaw_deg = round(np.rad2deg(yaw), 1)
-                actions.append(str(('rotate', [yaw_deg, 0.0, 0.0])))
-            
-            # Pitch axis with padding
-            if not np.isclose(pitch, 0):
-                # Add 4 padding steps
-                actions.extend([str(('rotate', [0.0, 90.0, 0.0]))] * 4)
-                # Add actual rotation
-                pitch_deg = round(np.rad2deg(pitch), 1)
-                actions.append(str(('rotate', [0.0, pitch_deg, 0.0])))
-            
-            # Roll axis with padding
-            if not np.isclose(roll, 0):
-                # Add 4 padding steps
-                actions.extend([str(('rotate', [0.0, 0.0, 90.0]))] * 4)
-                # Add actual rotation
-                roll_deg = round(np.rad2deg(roll), 1)
-                actions.append(str(('rotate', [0.0, 0.0, roll_deg])))
-            
-            if not actions:
-                # No rotation needed
-                return ["('stop', 'stop')"]
-            
-            actions.append("('stop', 'stop')")
-            return actions
+            return self._solve_by_axis(pad=True)
         else:
-            raise ValueError(f"Unknown base strategy for pad3: {base_strategy}")
+            raise ValueError(f"Unknown base strategy: {base_strategy}")
 
-    def _solve_by_axis(self) -> list[str]:
-        """
-        Solves the puzzle by rotating along each axis (yaw, pitch, roll) separately.
-        """
-        total_rotation_matrix = np.linalg.inv(self.current_rot)
-        
-        M_total_4x4 = np.eye(4)
-        M_total_4x4[:3, :3] = total_rotation_matrix
-        
-        yaw, pitch, roll = euler_from_matrix(M_total_4x4, axes='szyx')
-        
+    def _solve_by_axis(self, pad: bool = False) -> list[str]:
+        """Undo the current rotation with separate single-axis actions."""
+        inverse = np.eye(4)
+        inverse[:3, :3] = np.linalg.inv(self.current_rot)
+        angles = euler_from_matrix(inverse, axes="szyx")
+        # szyx represents Rx(roll) @ Ry(pitch) @ Rz(yaw). Object-frame
+        # updates post-multiply; world-frame updates pre-multiply.
+        order = (2, 1, 0) if self.action_frame == "object" else (0, 1, 2)
         actions = []
-        
-        # Create separate actions for yaw, pitch, and roll
-        if not np.isclose(yaw, 0):
-            yaw_deg = round(np.rad2deg(yaw), 1)
-            actions.append(str(('rotate', [yaw_deg, 0.0, 0.0])))
-            
-        if not np.isclose(pitch, 0):
-            pitch_deg = round(np.rad2deg(pitch), 1)
-            actions.append(str(('rotate', [0.0, pitch_deg, 0.0])))
-            
-        if not np.isclose(roll, 0):
-            roll_deg = round(np.rad2deg(roll), 1)
-            actions.append(str(('rotate', [0.0, 0.0, roll_deg])))
-
-        if not actions:
-            # No rotation needed
-            return ["('stop', 'stop')"]
-
+        for axis in order:
+            if np.isclose(angles[axis], 0):
+                continue
+            payload = [0.0, 0.0, 0.0]
+            if pad:
+                payload[axis] = 90.0
+                actions.extend([str(("rotate", payload))] * 4)
+            # NumPy 2 scalar reprs are not Python literals for step().
+            payload[axis] = round(float(np.rad2deg(angles[axis])), 1)
+            actions.append(str(("rotate", payload)))
         actions.append("('stop', 'stop')")
         return actions
 
